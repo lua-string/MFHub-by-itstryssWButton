@@ -1,0 +1,1230 @@
+--// MFHub - BY ITSTRYSS
+--// LocalScript | R15 | MM2
+--// MENU button -> slide-up MFHub panel | Dark mode | Notifications
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+local Debris = game:GetService("Debris")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+--// SETTINGS
+local KEY = "byitstrysspermission='(3-2-2014)=unlocked!"
+local OWNER = "itstryss"
+
+local CLICK_SOUND = "rbxassetid://6895079853"
+local OPEN_SOUND = "rbxassetid://6895079853"
+local CLOSE_SOUND = "rbxassetid://6895079853"
+
+local GUN_SOUND_ID = "rbxassetid://101712413178021"
+
+local NOTIFY_TIME = 3
+
+--// THEME (Roblox dark mode)
+local WHITE = Color3.fromRGB(255, 255, 255)
+local LIGHT = Color3.fromRGB(226, 226, 230)
+local ACCENT = Color3.fromRGB(190, 190, 196)
+local MID = Color3.fromRGB(96, 96, 102)
+local CARD = Color3.fromRGB(30, 30, 33)
+local BTN = Color3.fromRGB(46, 46, 50)
+local BTN_ON = Color3.fromRGB(78, 78, 84)
+local TEXT = Color3.fromRGB(240, 240, 243)
+local SUBTEXT = Color3.fromRGB(150, 150, 158)
+local BLACK = Color3.fromRGB(10, 10, 11)
+
+--// SOUND SETTINGS
+local equipSoundEnabled = false
+local unequipSoundEnabled = false
+
+--// ORIGINAL ANIMATION IDS
+local animationIds = {
+    Idle1 = "rbxassetid://2510197257",
+    Idle2 = "rbxassetid://2510196951",
+    Walk = "rbxassetid://2510202577",
+    Run = "rbxassetid://2510198475",
+    Jump = "rbxassetid://2510197830",
+    Fall = "rbxassetid://2510195892",
+    Climb = "rbxassetid://2510192778",
+    Swim = "rbxassetid://2510199791",
+    SwimIdle = "rbxassetid://2510201162"
+}
+
+local animationPaths = {
+    Idle1 = {"idle", "Animation1"},
+    Idle2 = {"idle", "Animation2"},
+    Walk = {"walk", "WalkAnim"},
+    Run = {"run", "RunAnim"},
+    Jump = {"jump", "JumpAnim"},
+    Fall = {"fall", "FallAnim"},
+    Climb = {"climb", "ClimbAnim"},
+    Swim = {"swim", "Swim"},
+    SwimIdle = {"swim", "SwimIdle"}
+}
+
+local animationOrder = {
+    "Idle1", "Idle2", "Walk", "Run", "Jump",
+    "Fall", "Climb", "Swim", "SwimIdle"
+}
+
+local animationEnabled = {}
+local originalAnimationIds = {}
+
+for name in pairs(animationIds) do
+    animationEnabled[name] = false
+end
+
+--// STATE
+local unlocked = player:GetAttribute("OldRthroUnlocked") == true
+local isOpen = false
+local closing = false
+local tweenToken = 0
+local showTab -- forward declaration
+local notify -- forward declaration
+
+--// CONNECTION TRACKING (so the × button can remove everything)
+local conns = {}
+
+local function connect(signal, fn)
+    local c = signal:Connect(fn)
+    table.insert(conns, c)
+    return c
+end
+
+--// HELPERS
+local function corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 9)
+    c.Parent = object
+    return c
+end
+
+local function playSound(soundId, volume)
+    local sound = Instance.new("Sound")
+    sound.SoundId = soundId
+    sound.Volume = volume or 0.45
+    sound.Parent = SoundService
+    sound:Play()
+    Debris:AddItem(sound, 5)
+end
+
+local function setBase(button, color)
+    button:SetAttribute("Base", color)
+    TweenService:Create(button, TweenInfo.new(0.18), {
+        BackgroundColor3 = color
+    }):Play()
+end
+
+local function makeButton(parent, text, size, position)
+    local b = Instance.new("TextButton")
+    b.Size = size
+    b.Position = position
+    b.BackgroundColor3 = BTN
+    b.TextColor3 = TEXT
+    b.Text = text
+    b.Font = Enum.Font.GothamSemibold
+    b.TextSize = 11
+    b.AutoButtonColor = false
+    b.BorderSizePixel = 0
+    b:SetAttribute("Base", BTN)
+    b.Parent = parent
+
+    corner(b, 8)
+
+    connect(b.MouseEnter, function()
+        local base = b:GetAttribute("Base")
+        TweenService:Create(b, TweenInfo.new(0.15), {
+            BackgroundColor3 = base:Lerp(WHITE, 0.12)
+        }):Play()
+    end)
+
+    connect(b.MouseLeave, function()
+        TweenService:Create(b, TweenInfo.new(0.15), {
+            BackgroundColor3 = b:GetAttribute("Base")
+        }):Play()
+    end)
+
+    return b
+end
+
+local function makeLabel(parent, text, size, position, textSize, color)
+    local label = Instance.new("TextLabel")
+    label.Size = size
+    label.Position = position
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = color or TEXT
+    label.Font = Enum.Font.Gotham
+    label.TextSize = textSize or 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = parent
+    return label
+end
+
+local function makeCard(parent, height, order)
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, -5, 0, height)
+    card.BackgroundColor3 = CARD
+    card.BorderSizePixel = 0
+    card.LayoutOrder = order or 0
+    card.Parent = parent
+    corner(card, 11)
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = MID
+    stroke.Transparency = 0.55
+    stroke.Thickness = 1
+    stroke.Parent = card
+
+    return card
+end
+
+local function addClickSound(button)
+    connect(button.MouseButton1Click, function()
+        playSound(CLICK_SOUND, 0.35)
+    end)
+end
+
+--// ANIMATION HELPERS
+local function getAnimationObject(animate, path)
+    local target = animate
+
+    for _, childName in ipairs(path) do
+        if not target then
+            return nil
+        end
+
+        target = target:FindFirstChild(childName)
+    end
+
+    if target and target:IsA("Animation") then
+        return target
+    end
+
+    return nil
+end
+
+local function applyAllAnimationStates(character, refresh)
+    if not character then return end
+
+    local animate = character:FindFirstChild("Animate")
+    if not animate then return end
+
+    local saved = originalAnimationIds[character]
+
+    if not saved then
+        saved = {}
+        originalAnimationIds[character] = saved
+    end
+
+    for name, path in pairs(animationPaths) do
+        local animation = getAnimationObject(animate, path)
+
+        if animation then
+            local originalId = animation:GetAttribute("OldRthroOriginalId")
+
+            if originalId == nil then
+                originalId = animation.AnimationId
+                animation:SetAttribute("OldRthroOriginalId", originalId)
+            end
+
+            saved[name] = originalId
+
+            animation.AnimationId = animationEnabled[name]
+                and animationIds[name]
+                or originalId
+        end
+    end
+
+    if refresh and animate:IsA("LocalScript") then
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+
+        if animator then
+            for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                track:Stop(0.1)
+            end
+        end
+
+        animate.Disabled = true
+        task.wait(0.1)
+        animate.Disabled = false
+    end
+end
+
+local function restoreAllAnimations(character)
+    if not character then return end
+
+    for name in pairs(animationEnabled) do
+        animationEnabled[name] = false
+    end
+
+    applyAllAnimationStates(character, true)
+end
+
+--// CHARACTER RESET SUPPORT
+connect(player.CharacterAdded, function(character)
+    task.spawn(function()
+        character:WaitForChild("Humanoid", 10)
+        character:WaitForChild("Animate", 10)
+        task.wait(0.5)
+
+        if not closing then
+            applyAllAnimationStates(character, true)
+        end
+    end)
+end)
+
+if player.Character then
+    task.spawn(function()
+        player.Character:WaitForChild("Animate", 10)
+
+        if not closing then
+            applyAllAnimationStates(player.Character, true)
+        end
+    end)
+end
+
+--// BLUR
+local blur = Lighting:FindFirstChild("MFHubBlur")
+
+if not blur then
+    blur = Instance.new("BlurEffect")
+    blur.Name = "MFHubBlur"
+    blur.Size = 0
+    blur.Parent = Lighting
+end
+
+--// REMOVE OLD GUIS
+for _, old in ipairs({"MFHub", "MFHubNotifs"}) do
+    local oldGui = playerGui:FindFirstChild(old)
+
+    if oldGui then
+        oldGui:Destroy()
+    end
+end
+
+--// GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "MFHub"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = playerGui
+
+--// ========== NOTIFICATIONS ==========
+local notifGui = Instance.new("ScreenGui")
+notifGui.Name = "MFHubNotifs"
+notifGui.ResetOnSpawn = false
+notifGui.IgnoreGuiInset = true
+notifGui.DisplayOrder = 100
+notifGui.Parent = playerGui
+
+local notifContainer = Instance.new("Frame")
+notifContainer.AnchorPoint = Vector2.new(1, 0)
+notifContainer.Position = UDim2.new(1, -14, 0, 14)
+notifContainer.Size = UDim2.new(0, 250, 1, -28)
+notifContainer.BackgroundTransparency = 1
+notifContainer.Parent = notifGui
+
+local notifLayout = Instance.new("UIListLayout")
+notifLayout.Padding = UDim.new(0, 8)
+notifLayout.SortOrder = Enum.SortOrder.LayoutOrder
+notifLayout.Parent = notifContainer
+
+local notifCounter = 0
+local activeToasts = {}
+
+notify = function(title, message)
+    if closing then return end
+
+    notifCounter += 1
+
+    -- keep max 4 on screen
+    if #activeToasts >= 4 then
+        local oldest = table.remove(activeToasts, 1)
+
+        if oldest and oldest.Parent then
+            oldest:Destroy()
+        end
+    end
+
+    local wrapper = Instance.new("Frame")
+    wrapper.Size = UDim2.new(1, 0, 0, 58)
+    wrapper.BackgroundTransparency = 1
+    wrapper.ClipsDescendants = true
+    wrapper.LayoutOrder = notifCounter
+    wrapper.Parent = notifContainer
+
+    table.insert(activeToasts, wrapper)
+
+    local toast = Instance.new("Frame")
+    toast.Size = UDim2.new(1, -2, 1, -2)
+    toast.Position = UDim2.new(1, 30, 0, 1)
+    toast.BackgroundColor3 = Color3.fromRGB(22, 22, 24)
+    toast.BorderSizePixel = 0
+    toast.Parent = wrapper
+    corner(toast, 10)
+
+    local toastStroke = Instance.new("UIStroke")
+    toastStroke.Color = Color3.fromRGB(84, 84, 90)
+    toastStroke.Thickness = 1
+    toastStroke.Parent = toast
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(0, 3, 0, 28)
+    bar.Position = UDim2.new(0, 10, 0.5, -15)
+    bar.BackgroundColor3 = WHITE
+    bar.BorderSizePixel = 0
+    bar.Parent = toast
+    corner(bar, 3)
+
+    local titleLabel = makeLabel(toast, title, UDim2.new(1, -34, 0, 16), UDim2.fromOffset(24, 9), 11, WHITE)
+    titleLabel.Font = Enum.Font.GothamBold
+
+    local msgLabel = makeLabel(toast, message, UDim2.new(1, -34, 0, 16), UDim2.fromOffset(24, 27), 10, SUBTEXT)
+    msgLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local progress = Instance.new("Frame")
+    progress.Size = UDim2.new(1, -20, 0, 2)
+    progress.Position = UDim2.new(0, 10, 1, -5)
+    progress.BackgroundColor3 = ACCENT
+    progress.BorderSizePixel = 0
+    progress.Parent = toast
+    corner(progress, 2)
+
+    TweenService:Create(
+        toast,
+        TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+        {Position = UDim2.new(0, 1, 0, 1)}
+    ):Play()
+
+    TweenService:Create(
+        progress,
+        TweenInfo.new(NOTIFY_TIME, Enum.EasingStyle.Linear),
+        {Size = UDim2.new(0, 0, 0, 2)}
+    ):Play()
+
+    task.delay(NOTIFY_TIME, function()
+        if not wrapper.Parent then return end
+
+        TweenService:Create(
+            toast,
+            TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+            {Position = UDim2.new(1, 30, 0, 1)}
+        ):Play()
+
+        task.wait(0.25)
+
+        if not wrapper.Parent then return end
+
+        TweenService:Create(wrapper, TweenInfo.new(0.15), {
+            Size = UDim2.new(1, 0, 0, 0)
+        }):Play()
+
+        task.wait(0.15)
+
+        local index = table.find(activeToasts, wrapper)
+
+        if index then
+            table.remove(activeToasts, index)
+        end
+
+        if wrapper.Parent then
+            wrapper:Destroy()
+        end
+    end)
+end
+
+--// ========== MENU BUTTON ==========
+local BUTTON_BOTTOM = 24
+local BUTTON_HEIGHT = 46
+
+local holder = Instance.new("TextButton")
+holder.Name = "MenuButton"
+holder.AnchorPoint = Vector2.new(0.5, 1)
+holder.Position = UDim2.new(0.5, 0, 1, -BUTTON_BOTTOM)
+holder.Size = UDim2.new(0, 160, 0, BUTTON_HEIGHT)
+holder.BackgroundTransparency = 1
+holder.Text = ""
+holder.AutoButtonColor = false
+holder.ZIndex = 10
+holder.Parent = gui
+
+local circle = Instance.new("Frame")
+circle.Name = "Circle"
+circle.AnchorPoint = Vector2.new(0, 0.5)
+circle.Position = UDim2.new(0, 0, 0.5, 0)
+circle.Size = UDim2.new(0, 42, 0, 42)
+circle.BackgroundColor3 = Color3.fromRGB(52, 52, 58)
+circle.BackgroundTransparency = 0
+circle.BorderSizePixel = 0
+circle.ZIndex = 10
+circle.Parent = holder
+
+local circleCorner = Instance.new("UICorner")
+circleCorner.CornerRadius = UDim.new(1, 0)
+circleCorner.Parent = circle
+
+local circleStroke = Instance.new("UIStroke")
+circleStroke.Color = Color3.fromRGB(0, 0, 0)
+circleStroke.Thickness = 3.5
+circleStroke.Transparency = 0
+circleStroke.Parent = circle
+
+local square = Instance.new("Frame")
+square.Name = "SquareIcon"
+square.AnchorPoint = Vector2.new(0.5, 0.5)
+square.Position = UDim2.new(0.5, 0, 0.5, 0)
+square.Size = UDim2.new(0, 18, 0, 18)
+square.BackgroundTransparency = 1
+square.BorderSizePixel = 0
+square.ZIndex = 11
+square.Parent = circle
+
+local squareCorner = Instance.new("UICorner")
+squareCorner.CornerRadius = UDim.new(0, 6)
+squareCorner.Parent = square
+
+local squareStroke = Instance.new("UIStroke")
+squareStroke.Color = Color3.fromRGB(176, 150, 230)
+squareStroke.Thickness = 2.5
+squareStroke.Transparency = 0
+squareStroke.Parent = square
+
+local menuLabel = Instance.new("TextLabel")
+menuLabel.Name = "MenuText"
+menuLabel.AnchorPoint = Vector2.new(0, 0.5)
+menuLabel.Position = UDim2.new(0, 52, 0.5, 0)
+menuLabel.Size = UDim2.new(1, -52, 1, 0)
+menuLabel.BackgroundTransparency = 1
+menuLabel.Text = "MENU"
+menuLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+menuLabel.TextTransparency = 0
+menuLabel.Font = Enum.Font.GothamBold
+menuLabel.TextScaled = true
+menuLabel.TextXAlignment = Enum.TextXAlignment.Left
+menuLabel.ZIndex = 10
+menuLabel.Parent = holder
+
+local menuSizeLimit = Instance.new("UITextSizeConstraint")
+menuSizeLimit.MaxTextSize = 36
+menuSizeLimit.Parent = menuLabel
+
+--// ========== MFHUB PANEL ==========
+local OPEN_POS = UDim2.new(0.5, 0, 1, -(BUTTON_BOTTOM + BUTTON_HEIGHT + 10))
+local CLOSED_POS = UDim2.new(0.5, 0, 1, -(BUTTON_BOTTOM + BUTTON_HEIGHT / 2))
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.AnchorPoint = Vector2.new(0.5, 1)
+main.Size = UDim2.new(0, 310, 0.72, 0)
+main.Position = CLOSED_POS
+main.BackgroundColor3 = Color3.fromRGB(16, 16, 18)
+main.BorderSizePixel = 0
+main.Visible = false
+main.ZIndex = 1
+main.Parent = gui
+corner(main, 16)
+
+local mainSize = Instance.new("UISizeConstraint")
+mainSize.MinSize = Vector2.new(270, 240)
+mainSize.MaxSize = Vector2.new(310, 410)
+mainSize.Parent = main
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = WHITE
+mainStroke.Thickness = 1.6
+mainStroke.Parent = main
+
+local strokeGradient = Instance.new("UIGradient")
+strokeGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(235, 235, 238)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(70, 70, 76)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(235, 235, 238))
+})
+strokeGradient.Rotation = 90
+strokeGradient.Parent = mainStroke
+
+local scale = Instance.new("UIScale")
+scale.Scale = 0.05
+scale.Parent = main
+
+local mainGradient = Instance.new("UIGradient")
+mainGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(26, 26, 29)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 13, 15))
+})
+mainGradient.Rotation = 90
+mainGradient.Parent = main
+
+--// HEADER
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, -20, 0, 44)
+header.Position = UDim2.fromOffset(10, 8)
+header.BackgroundTransparency = 1
+header.Parent = main
+
+local logo = Instance.new("TextButton")
+logo.Size = UDim2.fromOffset(34, 34)
+logo.Position = UDim2.fromOffset(0, 5)
+logo.BackgroundColor3 = WHITE
+logo.Text = "M"
+logo.TextColor3 = BLACK
+logo.Font = Enum.Font.GothamBlack
+logo.TextSize = 18
+logo.AutoButtonColor = false
+logo.BorderSizePixel = 0
+logo.Parent = header
+corner(logo, 10)
+
+local logoGradient = Instance.new("UIGradient")
+logoGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, WHITE),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(150, 150, 156))
+})
+logoGradient.Rotation = 45
+logoGradient.Parent = logo
+
+local heading = makeLabel(header, "MFHub", UDim2.fromOffset(170, 22), UDim2.fromOffset(44, 4), 17, WHITE)
+heading.Font = Enum.Font.GothamBlack
+
+makeLabel(
+    header,
+    "PREMIUM ANIMATION SYSTEM",
+    UDim2.fromOffset(190, 14),
+    UDim2.fromOffset(45, 26),
+    8,
+    SUBTEXT
+)
+
+local closeButton = makeButton(header, "×", UDim2.fromOffset(28, 28), UDim2.new(1, -28, 0, 8))
+closeButton.TextSize = 20
+setBase(closeButton, Color3.fromRGB(58, 58, 63))
+
+--// TABS
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -20, 0, 34)
+tabBar.Position = UDim2.fromOffset(10, 58)
+tabBar.BackgroundColor3 = Color3.fromRGB(22, 22, 25)
+tabBar.BorderSizePixel = 0
+tabBar.Parent = main
+corner(tabBar, 10)
+
+local homeTab = makeButton(tabBar, "⌂ HOME", UDim2.new(1 / 3, -4, 1, -6), UDim2.fromOffset(3, 3))
+local animTab = makeButton(tabBar, "✦ ANIM", UDim2.new(1 / 3, -4, 1, -6), UDim2.new(1 / 3, 1, 0, 3))
+local soundTab = makeButton(tabBar, "♫ SOUND", UDim2.new(1 / 3, -4, 1, -6), UDim2.new(2 / 3, 1, 0, 3))
+
+--// PAGES
+local pages = Instance.new("Frame")
+pages.Size = UDim2.new(1, -20, 1, -106)
+pages.Position = UDim2.fromOffset(10, 98)
+pages.BackgroundTransparency = 1
+pages.ClipsDescendants = true
+pages.Parent = main
+
+local function createScrollPage()
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.fromScale(1, 1)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = ACCENT
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.CanvasSize = UDim2.new()
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.Visible = false
+    scroll.Parent = pages
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingBottom = UDim.new(0, 12)
+    padding.PaddingRight = UDim.new(0, 5)
+    padding.Parent = scroll
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 9)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+
+    return scroll
+end
+
+local homePage = createScrollPage()
+local animationPage = createScrollPage()
+local soundPage = createScrollPage()
+
+--// HOME: PROFILE
+local profileCard = makeCard(homePage, 100, 1)
+
+local avatar = Instance.new("ImageLabel")
+avatar.Size = UDim2.fromOffset(62, 62)
+avatar.Position = UDim2.fromOffset(12, 19)
+avatar.BackgroundColor3 = Color3.fromRGB(52, 52, 58)
+avatar.BorderSizePixel = 0
+avatar.Parent = profileCard
+corner(avatar, 100)
+
+local avatarStroke = Instance.new("UIStroke")
+avatarStroke.Color = LIGHT
+avatarStroke.Thickness = 2
+avatarStroke.Parent = avatar
+
+makeLabel(profileCard, "CURRENT USER", UDim2.new(1, -90, 0, 15), UDim2.fromOffset(84, 20), 8, SUBTEXT)
+
+local userNameLabel = makeLabel(profileCard, "@" .. player.Name, UDim2.new(1, -90, 0, 22), UDim2.fromOffset(84, 36), 13, WHITE)
+userNameLabel.Font = Enum.Font.GothamBold
+
+makeLabel(profileCard, player.DisplayName, UDim2.new(1, -90, 0, 18), UDim2.fromOffset(84, 58), 10, SUBTEXT)
+
+task.spawn(function()
+    local success, image = pcall(function()
+        return Players:GetUserThumbnailAsync(
+            player.UserId,
+            Enum.ThumbnailType.HeadShot,
+            Enum.ThumbnailSize.Size150x150
+        )
+    end)
+
+    if success and avatar.Parent then
+        avatar.Image = image
+    end
+end)
+
+--// HOME: OWNER
+local ownerCard = makeCard(homePage, 76, 2)
+
+local ownerAvatar = Instance.new("ImageLabel")
+ownerAvatar.Size = UDim2.fromOffset(46, 46)
+ownerAvatar.Position = UDim2.fromOffset(12, 15)
+ownerAvatar.BackgroundColor3 = Color3.fromRGB(52, 52, 58)
+ownerAvatar.BorderSizePixel = 0
+ownerAvatar.Parent = ownerCard
+corner(ownerAvatar, 100)
+
+local ownerName = makeLabel(ownerCard, OWNER, UDim2.new(1, -75, 0, 20), UDim2.fromOffset(70, 20), 12, WHITE)
+ownerName.Font = Enum.Font.GothamBold
+
+makeLabel(ownerCard, "SCRIPT OWNER", UDim2.new(1, -75, 0, 15), UDim2.fromOffset(70, 40), 8, SUBTEXT)
+
+task.spawn(function()
+    local success, userId = pcall(function()
+        return Players:GetUserIdFromNameAsync(OWNER)
+    end)
+
+    if success then
+        local thumbSuccess, image = pcall(function()
+            return Players:GetUserThumbnailAsync(
+                userId,
+                Enum.ThumbnailType.HeadShot,
+                Enum.ThumbnailSize.Size150x150
+            )
+        end)
+
+        if thumbSuccess and ownerAvatar.Parent then
+            ownerAvatar.Image = image
+        end
+    end
+end)
+
+--// HOME: STATUS
+local infoCard = makeCard(homePage, 78, 3)
+
+makeLabel(infoCard, "SYSTEM STATUS", UDim2.new(1, -20, 0, 18), UDim2.fromOffset(12, 8), 9, SUBTEXT)
+
+local statusLabel = makeLabel(
+    infoCard,
+    "● LOCKED - VERIFY YOUR KEY",
+    UDim2.new(1, -20, 0, 18),
+    UDim2.fromOffset(12, 28),
+    10,
+    ACCENT
+)
+statusLabel.Font = Enum.Font.GothamBold
+
+local countLabel = makeLabel(
+    infoCard,
+    "ACTIVE ANIMATIONS: 0/" .. #animationOrder,
+    UDim2.new(1, -20, 0, 16),
+    UDim2.fromOffset(12, 50),
+    9,
+    SUBTEXT
+)
+
+local function setStatus(text, good)
+    statusLabel.Text = text
+    statusLabel.TextColor3 = good and WHITE or ACCENT
+end
+
+local function updateCount()
+    local count = 0
+
+    for _, enabled in pairs(animationEnabled) do
+        if enabled then
+            count += 1
+        end
+    end
+
+    countLabel.Text = "ACTIVE ANIMATIONS: " .. count .. "/" .. #animationOrder
+end
+
+--// HOME: KEY PANEL
+local keyPanel = makeCard(homePage, 145, 4)
+
+local keyTitle = makeLabel(keyPanel, "ACCESS VERIFICATION", UDim2.new(1, -20, 0, 20), UDim2.fromOffset(12, 10), 11, WHITE)
+keyTitle.Font = Enum.Font.GothamBold
+
+makeLabel(
+    keyPanel,
+    "Enter your permission key to unlock animations.",
+    UDim2.new(1, -20, 0, 18),
+    UDim2.fromOffset(12, 32),
+    9,
+    SUBTEXT
+)
+
+local keyBox = Instance.new("TextBox")
+keyBox.Size = UDim2.new(1, -24, 0, 31)
+keyBox.Position = UDim2.fromOffset(12, 57)
+keyBox.BackgroundColor3 = Color3.fromRGB(16, 16, 18)
+keyBox.TextColor3 = TEXT
+keyBox.PlaceholderText = "Enter permission key..."
+keyBox.PlaceholderColor3 = Color3.fromRGB(110, 110, 118)
+keyBox.Text = ""
+keyBox.TextSize = 10
+keyBox.Font = Enum.Font.Gotham
+keyBox.ClearTextOnFocus = false
+keyBox.BorderSizePixel = 0
+keyBox.Parent = keyPanel
+corner(keyBox, 7)
+
+local keyBoxStroke = Instance.new("UIStroke")
+keyBoxStroke.Color = MID
+keyBoxStroke.Transparency = 0.5
+keyBoxStroke.Parent = keyBox
+
+connect(keyBox.Focused, function()
+    playSound(CLICK_SOUND, 0.25)
+end)
+
+local copyButton = makeButton(keyPanel, "COPY KEY", UDim2.new(0.5, -17, 0, 29), UDim2.fromOffset(12, 101))
+local verifyButton = makeButton(keyPanel, "VERIFY KEY", UDim2.new(0.5, -17, 0, 29), UDim2.new(0.5, 5, 0, 101))
+
+local function styleVerify(isUnlocked)
+    if isUnlocked then
+        verifyButton.Text = "UNLOCKED"
+        verifyButton.TextColor3 = WHITE
+        setBase(verifyButton, BTN_ON)
+    else
+        verifyButton.Text = "VERIFY KEY"
+        verifyButton.TextColor3 = BLACK
+        setBase(verifyButton, LIGHT)
+    end
+end
+
+styleVerify(false)
+
+addClickSound(copyButton)
+addClickSound(verifyButton)
+
+connect(copyButton.MouseButton1Click, function()
+    if setclipboard then
+        pcall(setclipboard, KEY)
+
+        setStatus("● KEY COPIED", true)
+        notify("Key", "Key copied to clipboard")
+    else
+        keyBox.Text = KEY
+
+        setStatus("● KEY SHOWN IN INPUT", false)
+        notify("Key", "Key shown in the input box")
+    end
+end)
+
+local function updateKeyUI()
+    setStatus("● ACCESS GRANTED", true)
+    styleVerify(true)
+    keyPanel.Visible = false
+end
+
+if unlocked then
+    updateKeyUI()
+end
+
+--// ANIMATION PAGE
+local animationTitle = makeLabel(animationPage, "ANIMATION CONTROLS", UDim2.new(1, -5, 0, 22), UDim2.new(), 12, WHITE)
+animationTitle.Font = Enum.Font.GothamBold
+animationTitle.LayoutOrder = 1
+
+local animationDescription = makeLabel(
+    animationPage,
+    "Toggle each animation individually.",
+    UDim2.new(1, -5, 0, 18),
+    UDim2.new(),
+    9,
+    SUBTEXT
+)
+animationDescription.LayoutOrder = 2
+
+local bulkRow = Instance.new("Frame")
+bulkRow.Size = UDim2.new(1, -5, 0, 32)
+bulkRow.BackgroundTransparency = 1
+bulkRow.LayoutOrder = 3
+bulkRow.Parent = animationPage
+
+local enableAllButton = makeButton(bulkRow, "ENABLE ALL", UDim2.new(0.5, -4, 1, 0), UDim2.new(0, 0, 0, 0))
+local disableAllButton = makeButton(bulkRow, "DISABLE ALL", UDim2.new(0.5, -4, 1, 0), UDim2.new(0.5, 4, 0, 0))
+
+addClickSound(enableAllButton)
+addClickSound(disableAllButton)
+
+local animationButtons = {}
+
+local function refreshAnimationUI(name)
+    local data = animationButtons[name]
+    local enabled = animationEnabled[name]
+
+    data.button.Text = name .. (enabled and "     ON" or "     OFF")
+    setBase(data.button, enabled and BTN_ON or BTN)
+
+    data.indicator.BackgroundColor3 = enabled and WHITE or Color3.fromRGB(100, 100, 108)
+end
+
+local function requireUnlock()
+    if unlocked then
+        return true
+    end
+
+    setStatus("● VERIFY YOUR KEY FIRST", false)
+    notify("Locked", "Verify your key first")
+    showTab("Home")
+
+    return false
+end
+
+for index, name in ipairs(animationOrder) do
+    local button = makeButton(
+        animationPage,
+        name .. "     OFF",
+        UDim2.new(1, -5, 0, 36),
+        UDim2.new()
+    )
+
+    button.LayoutOrder = index + 3
+    button.TextXAlignment = Enum.TextXAlignment.Left
+    button.TextSize = 11
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingLeft = UDim.new(0, 12)
+    padding.Parent = button
+
+    local indicator = Instance.new("Frame")
+    indicator.Size = UDim2.fromOffset(8, 8)
+    indicator.Position = UDim2.new(1, -21, 0.5, -4)
+    indicator.BackgroundColor3 = Color3.fromRGB(100, 100, 108)
+    indicator.BorderSizePixel = 0
+    indicator.Parent = button
+    corner(indicator, 100)
+
+    animationButtons[name] = {
+        button = button,
+        indicator = indicator
+    }
+
+    addClickSound(button)
+
+    connect(button.MouseButton1Click, function()
+        if not requireUnlock() then return end
+
+        animationEnabled[name] = not animationEnabled[name]
+
+        refreshAnimationUI(name)
+        updateCount()
+
+        if animationEnabled[name] then
+            notify("Animation", name .. " successfully applied")
+        else
+            notify("Animation", name .. " successfully disabled")
+        end
+
+        if player.Character then
+            task.spawn(applyAllAnimationStates, player.Character, true)
+        end
+    end)
+end
+
+connect(enableAllButton.MouseButton1Click, function()
+    if not requireUnlock() then return end
+
+    for _, name in ipairs(animationOrder) do
+        animationEnabled[name] = true
+        refreshAnimationUI(name)
+    end
+
+    updateCount()
+    notify("Animation", "All animations successfully applied")
+
+    if player.Character then
+        task.spawn(applyAllAnimationStates, player.Character, true)
+    end
+end)
+
+connect(disableAllButton.MouseButton1Click, function()
+    if not requireUnlock() then return end
+
+    for _, name in ipairs(animationOrder) do
+        animationEnabled[name] = false
+        refreshAnimationUI(name)
+    end
+
+    updateCount()
+    notify("Animation", "All animations successfully disabled")
+
+    if player.Character then
+        task.spawn(applyAllAnimationStates, player.Character, true)
+    end
+end)
+
+--// SOUND PAGE
+local soundTitle = makeLabel(soundPage, "SOUND CONTROLS", UDim2.new(1, -5, 0, 22), UDim2.new(), 12, WHITE)
+soundTitle.Font = Enum.Font.GothamBold
+soundTitle.LayoutOrder = 1
+
+local soundDescription = makeLabel(
+    soundPage,
+    "MM2 Gun equip and unequip sound settings.",
+    UDim2.new(1, -5, 0, 30),
+    UDim2.new(),
+    9,
+    SUBTEXT
+)
+soundDescription.LayoutOrder = 2
+soundDescription.TextWrapped = true
+soundDescription.TextYAlignment = Enum.TextYAlignment.Top
+
+local equipButton = makeButton(soundPage, "EQUIP SOUND     OFF", UDim2.new(1, -5, 0, 42), UDim2.new())
+equipButton.LayoutOrder = 3
+
+local unequipButton = makeButton(soundPage, "UNEQUIP SOUND     OFF", UDim2.new(1, -5, 0, 42), UDim2.new())
+unequipButton.LayoutOrder = 4
+
+local function updateSoundButton(button, name, enabled)
+    button.Text = name .. (enabled and "     ON" or "     OFF")
+    setBase(button, enabled and BTN_ON or BTN)
+end
+
+connect(equipButton.MouseButton1Click, function()
+    equipSoundEnabled = not equipSoundEnabled
+    updateSoundButton(equipButton, "EQUIP SOUND", equipSoundEnabled)
+    playSound(CLICK_SOUND, 0.35)
+
+    notify("Sound", "Equip sound successfully " .. (equipSoundEnabled and "enabled" or "disabled"))
+end)
+
+connect(unequipButton.MouseButton1Click, function()
+    unequipSoundEnabled = not unequipSoundEnabled
+    updateSoundButton(unequipButton, "UNEQUIP SOUND", unequipSoundEnabled)
+    playSound(CLICK_SOUND, 0.35)
+
+    notify("Sound", "Unequip sound successfully " .. (unequipSoundEnabled and "enabled" or "disabled"))
+end)
+
+--// MM2 GUN TOOL SOUND DETECTION
+local function playGunSound()
+    playSound(GUN_SOUND_ID, 1)
+end
+
+local function connectCharacterTools(character)
+    local backpack = player:WaitForChild("Backpack")
+
+    connect(character.ChildAdded, function(child)
+        if child:IsA("Tool") and child.Name == "Gun" then
+            if equipSoundEnabled then
+                playGunSound()
+            end
+        end
+    end)
+
+    connect(character.ChildRemoved, function(child)
+        if child:IsA("Tool") and child.Name == "Gun" then
+            task.defer(function()
+                if child.Parent == backpack and unequipSoundEnabled then
+                    playGunSound()
+                end
+            end)
+        end
+    end)
+end
+
+if player.Character then
+    task.spawn(connectCharacterTools, player.Character)
+end
+
+connect(player.CharacterAdded, function(character)
+    connectCharacterTools(character)
+end)
+
+--// VERIFY KEY
+local function doVerify()
+    if unlocked then return end
+
+    if keyBox.Text == KEY then
+        unlocked = true
+        player:SetAttribute("OldRthroUnlocked", true)
+        updateKeyUI()
+        notify("Key", "Key verified, access granted")
+    else
+        setStatus("● INVALID KEY", false)
+        notify("Key", "Invalid key, try again")
+    end
+end
+
+connect(verifyButton.MouseButton1Click, doVerify)
+
+connect(keyBox.FocusLost, function(enterPressed)
+    if enterPressed then
+        doVerify()
+    end
+end)
+
+--// TAB SWITCHING
+local function styleTab(button, active)
+    setBase(button, active and LIGHT or BTN)
+    button.TextColor3 = active and BLACK or TEXT
+end
+
+showTab = function(tab)
+    homePage.Visible = tab == "Home"
+    animationPage.Visible = tab == "Animations"
+    soundPage.Visible = tab == "Sound"
+
+    styleTab(homeTab, tab == "Home")
+    styleTab(animTab, tab == "Animations")
+    styleTab(soundTab, tab == "Sound")
+end
+
+connect(homeTab.MouseButton1Click, function() showTab("Home") end)
+connect(animTab.MouseButton1Click, function() showTab("Animations") end)
+connect(soundTab.MouseButton1Click, function() showTab("Sound") end)
+
+addClickSound(homeTab)
+addClickSound(animTab)
+addClickSound(soundTab)
+
+showTab("Home")
+
+--// ========== SLIDE UP / SLIDE DOWN ==========
+local function openUI()
+    if isOpen or closing then return end
+
+    isOpen = true
+    tweenToken += 1
+
+    main.Visible = true
+    main.Position = CLOSED_POS
+    scale.Scale = 0.05
+
+    playSound(OPEN_SOUND, 0.5)
+
+    local info = TweenInfo.new(0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+    TweenService:Create(main, info, {Position = OPEN_POS}):Play()
+    TweenService:Create(scale, info, {Scale = 1}):Play()
+    TweenService:Create(blur, TweenInfo.new(0.3), {Size = 14}):Play()
+end
+
+local function slideDown()
+    if not isOpen then return end
+
+    isOpen = false
+    tweenToken += 1
+    local myToken = tweenToken
+
+    playSound(CLOSE_SOUND, 0.5)
+
+    local info = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+
+    TweenService:Create(main, info, {Position = CLOSED_POS}):Play()
+    TweenService:Create(scale, info, {Scale = 0.05}):Play()
+    TweenService:Create(blur, TweenInfo.new(0.25), {Size = 0}):Play()
+
+    task.delay(0.34, function()
+        if myToken == tweenToken and not isOpen and main.Parent then
+            main.Visible = false
+        end
+    end)
+end
+
+--// ========== × = REMOVE EVERYTHING ==========
+local function destroyEverything()
+    if closing then return end
+
+    closing = true
+
+    -- slide the panel down first
+    if isOpen then
+        isOpen = false
+        playSound(CLOSE_SOUND, 0.5)
+
+        local info = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+
+        TweenService:Create(main, info, {Position = CLOSED_POS}):Play()
+        TweenService:Create(scale, info, {Scale = 0.05}):Play()
+        TweenService:Create(blur, TweenInfo.new(0.25), {Size = 0}):Play()
+    end
+
+    -- put every animation back to the original ones
+    equipSoundEnabled = false
+    unequipSoundEnabled = false
+
+    local character = player.Character
+
+    if character then
+        restoreAllAnimations(character)
+
+        for _, descendant in ipairs(character:GetDescendants()) do
+            if descendant:IsA("Animation") then
+                descendant:SetAttribute("OldRthroOriginalId", nil)
+            end
+        end
+    end
+
+    task.wait(0.35)
+
+    -- disconnect every event
+    for _, c in ipairs(conns) do
+        c:Disconnect()
+    end
+
+    table.clear(conns)
+
+    -- remove all instances
+    player:SetAttribute("OldRthroUnlocked", nil)
+
+    gui:Destroy()
+    notifGui:Destroy()
+
+    if blur then
+        blur:Destroy()
+    end
+
+    -- remove the script itself
+    script:Destroy()
+end
+
+--// BUTTON CONNECTIONS
+connect(holder.MouseButton1Click, function()
+    if closing then return end
+
+    if isOpen then
+        slideDown()
+    else
+        openUI()
+    end
+end)
+
+connect(closeButton.MouseButton1Click, destroyEverything)
+
+connect(logo.MouseButton1Click, function()
+    playSound(CLICK_SOUND, 0.35)
+end)
